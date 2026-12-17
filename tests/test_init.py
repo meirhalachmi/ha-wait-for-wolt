@@ -196,3 +196,56 @@ async def test_loaded_entry_reauthentication_schedules_exactly_one_reload(
     assert result["reason"] == "reauth_successful"
     assert entry.data[CONF_CLIENT_ID] == stable_client_id
     reload_entry.assert_awaited_once_with(entry.entry_id)
+
+
+async def test_get_access_token_service(
+    hass: HomeAssistant, hass_admin_user, hass_read_only_user
+) -> None:
+    """Admins borrow a token; other users and automations are refused."""
+    import pytest
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+
+    entry = MockConfigEntry(domain=DOMAIN, data=ENTRY_DATA)
+    entry.add_to_hass(hass)
+    api = Mock()
+    api.fresh_access_token = AsyncMock(return_value=("lent-token", 1234))
+    api.web_client_id = "client-1"
+    coordinator = Mock()
+    coordinator.data = WoltCoordinatorData({}, frozenset(), {})
+    coordinator.async_config_entry_first_refresh = AsyncMock()
+    with (
+        patch("custom_components.wait_for_wolt.WoltApi", return_value=api),
+        patch(
+            "custom_components.wait_for_wolt.WoltDataUpdateCoordinator",
+            return_value=coordinator,
+        ),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    result = await hass.services.async_call(
+        DOMAIN,
+        "get_access_token",
+        {"min_valid": 900},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=hass_admin_user.id),
+    )
+    assert result == {
+        "access_token": "lent-token",
+        "expires_at": 1234,
+        "client_id": "client-1",
+    }
+    api.fresh_access_token.assert_awaited_once_with(900)
+
+    for context in (Context(user_id=hass_read_only_user.id), Context()):
+        with pytest.raises(Unauthorized):
+            await hass.services.async_call(
+                DOMAIN,
+                "get_access_token",
+                {},
+                blocking=True,
+                return_response=True,
+                context=context,
+            )

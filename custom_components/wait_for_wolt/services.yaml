@@ -1,0 +1,9 @@
+get_access_token:
+  fields:
+    min_valid:
+      default: 600
+      selector:
+        number:
+          min: 0
+          max: 3000
+          unit_of_measurement: s

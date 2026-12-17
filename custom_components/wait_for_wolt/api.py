@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
+import json
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -24,6 +27,19 @@ from .const import (
 REQUEST_TIMEOUT = 10
 
 TokenUpdateCallback = Callable[[str, str], Awaitable[None] | None]
+
+
+def token_expiry(token: str) -> int | None:
+    """Return the ``exp`` claim of a JWT access token, or None if unreadable."""
+    try:
+        payload = token.split(".")[1]
+        claims = json.loads(
+            base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        )
+        exp = claims.get("exp")
+    except IndexError, ValueError, AttributeError:
+        return None
+    return int(exp) if isinstance(exp, (int, float)) else None
 
 
 def is_active_order(order: dict[str, Any]) -> bool:
@@ -246,6 +262,28 @@ class WoltApi:
             if self._access_token == rejected_access_token:
                 await self._refresh_access_token()
         return await self._perform_request(method, url, authenticated=True)
+
+    @property
+    def web_client_id(self) -> str:
+        """Return the web client id sent with every authenticated request."""
+        return self._web_client_id
+
+    async def fresh_access_token(self, min_valid: int = 600) -> tuple[str, int | None]:
+        """Return an access token valid for at least ``min_valid`` seconds.
+
+        The refresh token never leaves this client: Wolt rotates it on every
+        refresh, so a second holder would invalidate this integration.
+        """
+        async with self._refresh_lock:
+            expires_at = token_expiry(self._access_token)
+            if (
+                not self._access_token
+                or expires_at is None
+                or expires_at - time.time() < min_valid
+            ):
+                await self._refresh_access_token()
+                expires_at = token_expiry(self._access_token)
+        return self._access_token, expires_at
 
     async def fetch_orders(self) -> list[dict[str, Any]]:
         """Fetch the account's order page, including recent completed orders."""

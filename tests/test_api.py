@@ -492,3 +492,46 @@ async def test_transport_and_rate_limit_failures_are_typed(
     """Distinguish retryable connectivity and rate-limit failures."""
     with pytest.raises(exception_type):
         await make_api(FakeSession(response)).fetch_active_orders()
+
+
+def _jwt(exp: int) -> str:
+    import base64
+    import json
+
+    body = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode()
+    return f"h.{body.rstrip('=')}.s"
+
+
+async def test_fresh_access_token_reuses_a_valid_token() -> None:
+    """A token valid long enough is lent as is, with no refresh."""
+    import time
+    from unittest.mock import AsyncMock, Mock
+
+    from custom_components.wait_for_wolt.api import WoltApi, token_expiry
+
+    exp = int(time.time()) + 1800
+    api = WoltApi(Mock(), None, _jwt(exp), "refresh")
+    api._refresh_access_token = AsyncMock()
+    token, expires_at = await api.fresh_access_token(600)
+    assert token == _jwt(exp)
+    assert expires_at == exp == token_expiry(token)
+    api._refresh_access_token.assert_not_awaited()
+
+
+async def test_fresh_access_token_refreshes_a_short_or_opaque_token() -> None:
+    """A token about to expire, or one without a readable exp, is refreshed."""
+    import time
+    from unittest.mock import Mock
+
+    from custom_components.wait_for_wolt.api import WoltApi
+
+    new = _jwt(int(time.time()) + 1800)
+    for old in (_jwt(int(time.time()) + 60), "opaque"):
+        api = WoltApi(Mock(), None, old, "refresh")
+
+        async def refresh(api=api) -> None:
+            api._access_token = new
+
+        api._refresh_access_token = refresh
+        token, _ = await api.fresh_access_token(600)
+        assert token == new

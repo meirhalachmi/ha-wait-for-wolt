@@ -5,15 +5,22 @@ from __future__ import annotations
 import uuid
 
 import homeassistant.helpers.config_validation as cv
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .api import WoltApi
+from .api import WoltApi, WoltApiError
 from .const import (
     CONF_BEARER_TOKEN,
     CONF_CLIENT_ID,
@@ -32,8 +39,50 @@ def _entry_snapshot(entry: ConfigEntry) -> dict[str, dict]:
     return {"data": dict(entry.data), "options": dict(entry.options)}
 
 
+SERVICE_GET_ACCESS_TOKEN = "get_access_token"
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up via YAML (handled by the sensor platform)."""
+    """Register the integration's services."""
+
+    async def get_access_token(call: ServiceCall) -> ServiceResponse:
+        """Lend a short-lived Wolt access token to an admin caller.
+
+        This entry stays the only holder of the rotating refresh token; other
+        tools borrow access tokens from it instead of refreshing on their own.
+        Automations and scripts (no user) and non-admin users are refused.
+        """
+        user_id = call.context.user_id
+        user = await hass.auth.async_get_user(user_id) if user_id else None
+        if user is None or not user.is_admin:
+            raise Unauthorized(context=call.context)
+        entries = [
+            entry
+            for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+            if getattr(entry, "runtime_data", None) is not None
+        ]
+        if not entries:
+            raise HomeAssistantError("No loaded Wolt account")
+        api: WoltApi = entries[0].runtime_data.api
+        try:
+            token, expires_at = await api.fresh_access_token(call.data["min_valid"])
+        except WoltApiError as err:
+            raise HomeAssistantError(f"Wolt token refresh failed: {err}") from err
+        return {
+            "access_token": token,
+            "expires_at": expires_at,
+            "client_id": api.web_client_id,
+        }
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_GET_ACCESS_TOKEN,
+        get_access_token,
+        schema=vol.Schema(
+            {vol.Optional("min_valid", default=600): vol.All(int, vol.Range(0, 3000))}
+        ),
+        supports_response=SupportsResponse.ONLY,
+    )
     return True
 
 
