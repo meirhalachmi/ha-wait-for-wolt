@@ -83,5 +83,17 @@
         "name": "Courier distance"
       }
     }
+  },
+  "services": {
+    "get_access_token": {
+      "name": "Get access token",
+      "description": "Lend a short-lived Wolt access token to an admin caller. The refresh token stays here.",
+      "fields": {
+        "min_valid": {
+          "name": "Minimum validity",
+          "description": "Minimum seconds the returned token must still be valid."
+        }
+      }
+    }
   }
 }

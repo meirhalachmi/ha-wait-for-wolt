@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Release numbers follow semantic major/minor/patch intent; prereleases use PEP 440
 spellings such as `0.1.0b1` so Home Assistant and Python tooling agree.
 
+## [0.3.0] — 2026-12-17
+
+- New response-only service `wait_for_wolt.get_access_token`: lends an admin
+  caller a Wolt access token valid for at least `min_valid` seconds (default
+  600), refreshing it first if needed. The rotating refresh token never leaves
+  the integration, so other tools on the same account no longer have to hold
+  (and race on) their own copy. Automations, scripts and non-admin users are
+  refused.
+
 ## [0.2.2] — 2026-11-15
 
 - The courier map point is named "שליח" (courier), with the venue added only
